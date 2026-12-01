@@ -182,6 +182,7 @@ const DoctorTool = struct {
 
 const doctor_tools = [_]DoctorTool{
     .{ .name = "pdflatex", .purpose = "LaTeX math rendering" },
+    .{ .name = "typst", .purpose = "Typst fragment rendering" },
     .{ .name = "lualatex", .purpose = "LuaLaTeX math rendering" },
 };
 
@@ -323,7 +324,7 @@ fn doctorTools(io: std.Io, allocator: std.mem.Allocator, environ: std.process.En
         }
     }
     if (available != 0) return 0;
-    try utils.io.print(io, .stdout, "  warn LaTeX engine: neither pdflatex nor lualatex was found\n", .{});
+    try utils.io.print(io, .stdout, "  warn LaTeX engine: pdflatex, lualatex and typst are unavailable\n", .{});
     return 1;
 }
 

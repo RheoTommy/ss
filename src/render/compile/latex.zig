@@ -159,3 +159,24 @@ fn referenceFragment(kind: FragmentKind) []const u8 {
         .body => "",
     };
 }
+
+pub fn typstDocumentSource(allocator: Allocator, preamble: []const u8, entries: []const Entry) ![]u8 {
+    var out = std.ArrayList(u8).empty;
+    errdefer out.deinit(allocator);
+    try out.appendSlice(allocator, "#document(\"main.pdf\")[\n#set text(size: 10pt)\n");
+    try out.appendSlice(allocator, preamble);
+    try out.append(allocator, '\n');
+    try out.appendSlice(allocator, @embedFile("typst_math.typ"));
+    for (entries, 0..) |entry, index| {
+        if (index != 0) try out.appendSlice(allocator, "#pagebreak()\n");
+        switch (entry.kind) {
+            .inline_math, .display_math => {
+                const style = if (entry.kind == .display_math) "display" else "inline";
+                try out.print(allocator, "#ss-math(math.{s}, ${s}\n$)\n", .{ style, entry.source });
+            },
+            .body => try out.print(allocator, "#[\n#metadata(none) <ss-metric>\n{s}\n]\n", .{entry.source}),
+        }
+    }
+    try out.appendSlice(allocator, @embedFile("typst_footer.typ"));
+    return out.toOwnedSlice(allocator);
+}

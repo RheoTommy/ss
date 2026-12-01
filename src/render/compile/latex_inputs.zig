@@ -9,6 +9,7 @@ pub const Input = struct {
 };
 pub const Manifest = struct {
     version: u32 = 1,
+    recorder: enum { tex, typst } = .tex,
     inputs: []const Input,
 };
 pub const Parsed = std.json.Parsed(Manifest);
@@ -34,7 +35,7 @@ pub fn parse(allocator: std.mem.Allocator, text: []const u8) !Parsed {
         else => return error.InvalidPdfCache,
     };
     errdefer parsed.deinit();
-    if (parsed.value.version != 1 or parsed.value.inputs.len == 0) return error.InvalidPdfCache;
+    if (parsed.value.version != 1 or (parsed.value.recorder == .tex and parsed.value.inputs.len == 0)) return error.InvalidPdfCache;
     var previous: ?[]const u8 = null;
     for (parsed.value.inputs) |input| {
         if (!std.fs.path.isAbsolute(input.path) or std.mem.indexOfScalar(u8, input.path, 0) != null) return error.InvalidPdfCache;
@@ -152,4 +153,19 @@ pub fn recordMissingInputs(observed: *utils.FileInputs, contents: []const u8, wo
             }
         }
     }
+}
+
+pub fn typstDependencies(ctx: Context, contents: []const u8, directory: []const u8) ![]Input {
+    const Deps = struct { inputs: []const []const u8, outputs: []const []const u8 };
+    const deps = try std.json.parseFromSlice(Deps, ctx.allocator, contents, .{});
+    defer deps.deinit();
+    var files = utils.FileInputs.init(ctx.allocator);
+    defer files.deinit();
+    for (deps.value.inputs) |path| {
+        if (!std.mem.eql(u8, path, "<stdin>")) try files.record(directory, path, .file);
+    }
+    const paths = try ctx.allocator.alloc([]const u8, files.items().len);
+    defer ctx.allocator.free(paths);
+    for (files.items(), paths) |file, *path| path.* = file.path;
+    return capture(ctx, paths);
 }

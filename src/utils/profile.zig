@@ -531,7 +531,7 @@ const monotonicNowNs = @import("time.zig").monotonicNowNs;
 
 fn commandKind(argv0: []const u8) CommandKind {
     const name = std.fs.path.basename(argv0);
-    if (std.ascii.eqlIgnoreCase(name, "pdflatex") or std.ascii.eqlIgnoreCase(name, "lualatex")) return .latex;
+    if (std.ascii.eqlIgnoreCase(name, "pdflatex") or std.ascii.eqlIgnoreCase(name, "lualatex") or std.ascii.eqlIgnoreCase(name, "typst")) return .latex;
     return .other;
 }
 

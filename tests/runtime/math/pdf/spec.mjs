@@ -34,6 +34,39 @@ if (
   await testLuaLaTeXRendersJapaneseText();
 }
 
+if (process.platform !== "win32" && await commandSucceeds("typst", ["--version"])) {
+  const project = await mkdtempProject("ss-typst-");
+  try {
+    const {counter, env} = await instrumentEngine(project, "typst");
+    await writeFile(path.join(project, "defs.typ"), "#let token = [First]");
+    await writeFile(path.join(project, "preamble.typ"), '#import "defs.typ": token');
+    await writeFile(path.join(project, "slide.ss"), `import std:themes/default as *
+const cfg: LatexConfig = LatexConfig { engine = LatexEngine.typst preamble = readlines("preamble.typ") }
+page fragments
+text!(<<
+Inline $x_1$.
+
+$$frac(a,b)$$
+>>, none, cfg)
+math!("sqrt(x)", none, cfg)
+latex!("#token", none, cfg)
+end
+`);
+    for (const [format, expected] of [["pdf", 1], ["html", 1], ["html", 2]]) {
+      if (expected === 2) await writeFile(path.join(project, "defs.typ"), "#let token = [Second]");
+      const result = await spawnCollect(ssBin, ["render", "--format", format, "slide.ss", "out."+format], project, {env});
+      assert(result.code === 0, combinedOutput(result));
+      assert(await engineRunCount(counter) === expected, "unexpected Typst batch count");
+      if (format === "html") {
+        const html = await readFile(path.join(project, "out.html"), "utf8");
+        assert([...html.matchAll(/class="ss-item ss-latex ss-pdf"/g)].length === 4, "expected four rendered fragments");
+      }
+    }
+  } finally {
+    await rm(project, {recursive: true, force: true});
+  }
+}
+
 async function testLuaLaTeXRendersJapaneseText() {
   const project = await mkdtempProject("ss-lualatex-japanese-");
   try {
@@ -190,7 +223,7 @@ end
 async function testExplicitLatexBodiesShareOneEngineProcess() {
   const project = await mkdtempProject("ss-latex-batch-");
   try {
-    const instrumented = await instrumentPdflatex(project);
+    const instrumented = await instrumentEngine(project, "pdflatex");
     await writeFile(
       path.join(project, "slide.ss"),
       `import std:themes/default as *
@@ -205,7 +238,7 @@ end
 
     const render = await spawnCollect(ssBin, ["render", "slide.ss", "out.pdf"], project, { env: instrumented.env });
     assert(render.code === 0, `batched LaTeX render failed:\n${combinedOutput(render)}`);
-    const runs = await pdflatexRunCount(instrumented.counter);
+    const runs = await engineRunCount(instrumented.counter);
     assert(runs === 1, `two explicit latex bodies started pdflatex ${runs} times instead of once`);
   } finally {
     await rm(project, { recursive: true, force: true });
@@ -215,7 +248,7 @@ end
 async function testMarkdownAndExplicitLatexShareOneEngineProcess() {
   const project = await mkdtempProject("ss-latex-shared-pipeline-");
   try {
-    const instrumented = await instrumentPdflatex(project);
+    const instrumented = await instrumentEngine(project, "pdflatex");
     await writeFile(
       path.join(project, "slide.ss"),
       `import std:themes/default as *
@@ -233,7 +266,7 @@ end
 
     const render = await spawnCollect(ssBin, ["render", "slide.ss", "out.pdf"], project, { env: instrumented.env });
     assert(render.code === 0, `shared Markdown and explicit LaTeX render failed:\n${combinedOutput(render)}`);
-    const runs = await pdflatexRunCount(instrumented.counter);
+    const runs = await engineRunCount(instrumented.counter);
     assert(runs === 1, `Markdown and explicit LaTeX started pdflatex ${runs} times instead of sharing one process`);
   } finally {
     await rm(project, { recursive: true, force: true });
@@ -243,7 +276,7 @@ end
 async function testLatexConfigurationsCreateSeparateEngineProcesses() {
   const project = await mkdtempProject("ss-latex-preamble-groups-");
   try {
-    const instrumented = await instrumentPdflatex(project);
+    const instrumented = await instrumentEngine(project, "pdflatex");
     await writeFile(
       path.join(project, "slide.ss"),
       `import std:themes/default as *
@@ -262,7 +295,7 @@ end
 
     const render = await spawnCollect(ssBin, ["render", "slide.ss", "out.pdf"], project, { env: instrumented.env });
     assert(render.code === 0, `configured LaTeX preamble render failed:\n${combinedOutput(render)}`);
-    const runs = await pdflatexRunCount(instrumented.counter);
+    const runs = await engineRunCount(instrumented.counter);
     assert(runs === 2, `two distinct LaTeX preambles started pdflatex ${runs} times instead of twice`);
   } finally {
     await rm(project, { recursive: true, force: true });
@@ -272,7 +305,7 @@ end
 async function testLatexArtifactCacheIsReusedAndInvalidated() {
   const project = await mkdtempProject("ss-latex-artifact-cache-");
   try {
-    const instrumented = await instrumentPdflatex(project);
+    const instrumented = await instrumentEngine(project, "pdflatex");
     await writeFile(path.join(project, "preamble.tex"), "\\newcommand{\\CacheToken}{First}\n", "utf8");
     await writeFile(
       path.join(project, "slide.ss"),
@@ -291,16 +324,16 @@ end
 
     const pdfRender = await spawnCollect(ssBin, ["render", "slide.ss", "out.pdf"], project, { env: instrumented.env });
     assert(pdfRender.code === 0, `initial cached LaTeX render failed:\n${combinedOutput(pdfRender)}`);
-    assert(await pdflatexRunCount(instrumented.counter) === 1, "initial LaTeX render did not use one batched process");
+    assert(await engineRunCount(instrumented.counter) === 1, "initial LaTeX render did not use one batched process");
 
     const htmlRender = await spawnCollect(ssBin, ["render", "--format", "html", "slide.ss", "out.html"], project, { env: instrumented.env });
     assert(htmlRender.code === 0, `cached HTML LaTeX render failed:\n${combinedOutput(htmlRender)}`);
-    assert(await pdflatexRunCount(instrumented.counter) === 1, "HTML render did not reuse PDF-rendered LaTeX artifacts");
+    assert(await engineRunCount(instrumented.counter) === 1, "HTML render did not reuse PDF-rendered LaTeX artifacts");
 
     await writeFile(path.join(project, "preamble.tex"), "\\newcommand{\\CacheToken}{Second}\n", "utf8");
     const changedRender = await spawnCollect(ssBin, ["render", "--format", "html", "slide.ss", "changed.html"], project, { env: instrumented.env });
     assert(changedRender.code === 0, `changed-preamble LaTeX render failed:\n${combinedOutput(changedRender)}`);
-    const runs = await pdflatexRunCount(instrumented.counter);
+    const runs = await engineRunCount(instrumented.counter);
     assert(runs === 2, `changing a LaTeX preamble file produced ${runs} pdflatex runs instead of invalidating once`);
   } finally {
     await rm(project, { recursive: true, force: true });
@@ -327,19 +360,19 @@ async function commandSucceeds(command, args) {
   }
 }
 
-async function instrumentPdflatex(project) {
-  const lookup = await spawnCollect("sh", ["-lc", "command -v pdflatex"], process.cwd(), { timeoutMs: commandProbeTimeoutMs });
-  assert(lookup.code === 0, `could not locate pdflatex:\n${combinedOutput(lookup)}`);
-  const realPdflatex = lookup.stdout.trim();
-  assert(realPdflatex.length > 0, "pdflatex lookup returned an empty path");
+async function instrumentEngine(project, engine) {
+  const lookup = await spawnCollect("sh", ["-c", `command -v ${engine}`], process.cwd(), { timeoutMs: commandProbeTimeoutMs });
+  assert(lookup.code === 0, `could not locate ${engine}:\n${combinedOutput(lookup)}`);
+  const executable = lookup.stdout.trim();
+  assert(executable.length > 0, `${engine} lookup returned an empty path`);
 
   const binDir = path.join(project, "bin");
-  const wrapper = path.join(binDir, "pdflatex");
-  const counter = path.join(project, "pdflatex-runs.txt");
+  const wrapper = path.join(binDir, engine);
+  const counter = path.join(project, `${engine}-runs.txt`);
   await mkdir(binDir);
   await writeFile(
     wrapper,
-    `#!/bin/sh\nprintf 'run\\n' >> ${shellQuote(counter)}\nexec ${shellQuote(realPdflatex)} "$@"\n`,
+    `#!/bin/sh\nprintf 'run\\n' >> ${shellQuote(counter)}\nexec ${shellQuote(executable)} "$@"\n`,
     "utf8",
   );
   await chmod(wrapper, 0o755);
@@ -349,7 +382,7 @@ async function instrumentPdflatex(project) {
   };
 }
 
-async function pdflatexRunCount(counter) {
+async function engineRunCount(counter) {
   return (await readFile(counter, "utf8")).trim().split(/\r?\n/).filter(Boolean).length;
 }
 

@@ -91,6 +91,10 @@ pub fn runWithEnvironment(
     cwd: std.process.Child.Cwd,
     environ_map: ?*const std.process.Environ.Map,
 ) !std.process.RunResult {
+    return runWithInput(allocator, io, argv, cwd, environ_map, .ignore);
+}
+
+pub fn runWithInput(allocator: Allocator, io: std.Io, argv: []const []const u8, cwd: std.process.Child.Cwd, environ_map: ?*const std.process.Environ.Map, stdin: std.process.SpawnOptions.StdIo) !std.process.RunResult {
     const deadline = std.Io.Clock.Timestamp.fromNow(io, timeout);
     var windows_job: ?std.os.windows.HANDLE = null;
     defer if (builtin.os.tag == .windows) {
@@ -114,7 +118,7 @@ pub fn runWithEnvironment(
         .argv = argv,
         .environ_map = environ_map,
         .cwd = cwd,
-        .stdin = .ignore,
+        .stdin = stdin,
         .stdout = .pipe,
         .stderr = .pipe,
         .create_no_window = true,

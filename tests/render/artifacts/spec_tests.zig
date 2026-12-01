@@ -155,3 +155,29 @@ test "cached LaTeX inputs are observed before one validation pass" {
     try testing.expect(!observed.paths.contains(input));
     try testing.expectEqual(@as(usize, 3), probe.calls);
 }
+
+test "Typst layout markers recover inline geometry and an empty manifest hits the artifact cache" {
+    const probe = std.process.run(testing.allocator, testing.io, .{ .argv = &.{ "typst", "--version" } }) catch |err| switch (err) {
+        error.FileNotFound => return error.SkipZigTest,
+        else => return err,
+    };
+    defer testing.allocator.free(probe.stdout);
+    defer testing.allocator.free(probe.stderr);
+    try reset();
+    defer std.Io.Dir.cwd().deleteTree(testing.io, root) catch {};
+    const ctx = context(testing.allocator);
+    const plain = try artifacts.renderLatexToPdf(ctx, "x", "", .typst, .inline_math);
+    defer testing.allocator.free(plain.path);
+    try testing.expectApproxEqAbs(@as(f32, 10), plain.height, 0.001);
+    try testing.expectApproxEqAbs(@as(f32, 2.5), plain.baseline_from_bottom, 0.001);
+    const frac = try artifacts.renderLatexToPdf(ctx, "frac(a+b,sqrt(c))", "", .typst, .inline_math);
+    defer testing.allocator.free(frac.path);
+    try testing.expect(frac.height > plain.height);
+    try testing.expect(frac.baseline_from_bottom > plain.baseline_from_bottom);
+    try testing.expectApproxEqAbs(@as(f32, 10), frac.reference_height, 0.001);
+    const ref = try artifacts.cachedLatexPath(ctx, "x", "", .typst, .inline_math, "ref");
+    defer testing.allocator.free(ref);
+    const hit = (try artifacts.cachedLatexReference(ctx, ref)).?;
+    defer testing.allocator.free(hit.path);
+    try testing.expectEqualStrings(plain.path, hit.path);
+}

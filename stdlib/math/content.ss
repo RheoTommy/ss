@@ -1,5 +1,5 @@
 import std:assets/style as { ImageStyle }
-import std:math/types as { LatexConfig }
+import std:math/types as { LatexConfig, LatexEngine }
 import std:text as { NEWLINE }
 import std:assets/content as { Image, ImageSource, ImageSourceKind }
 
@@ -30,6 +30,14 @@ fn display(self: Placed<Latex>) -> Image
 end
 
 fn display(self: Placed<Math>) -> Latex
+  if self.value.config.engine == LatexEngine.typst
+    return Latex {
+      source = "$ " ++ self.value.source ++ NEWLINE ++ "$"
+      style = self.value.style
+      min_height = self.value.min_height
+      config = self.value.config
+    }
+  end
   return Latex {
     ;; A newline protects the closing delimiter from trailing TeX comments.
     source = "$\displaystyle " ++ self.value.source ++ NEWLINE ++ "$"

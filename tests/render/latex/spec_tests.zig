@@ -75,3 +75,18 @@ test "render LaTeX spec: batch limits retain dense slide workloads" {
     };
     try testing.expectEqual(@as(usize, 1), latex.batchChunkEnd(&byte_entries, 0));
 }
+
+test "Typst emits preamble, native math styles and isolated raw bodies" {
+    const source = try latex.typstDocumentSource(testing.allocator, "#let n = 1 // trailing comment", &.{
+        .{ .kind = .inline_math, .source = "x // comment" },
+        .{ .kind = .display_math, .source = "frac(a,b)" },
+        .{ .kind = .body, .source = "#rect()" },
+    });
+    defer testing.allocator.free(source);
+    for ([_][]const u8{
+        "#let n = 1 // trailing comment\n#set page", "#ss-math(math.inline, $x // comment\n$)",
+        "#ss-math(math.display, $frac(a,b)\n$)",     "#metadata(none) <ss-metric>\n#rect()\n]",
+    }) |part| try testing.expect(std.mem.indexOf(u8, source, part) != null);
+    try testing.expectEqual(@as(usize, 2), std.mem.count(u8, source, "#pagebreak()"));
+    try testing.expect(std.mem.indexOf(u8, source, "\\displaystyle") == null);
+}

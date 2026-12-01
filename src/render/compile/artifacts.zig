@@ -68,11 +68,9 @@ pub fn renderLatexBatch(ctx: Context, entries: []const BatchEntry, preamble: []c
     if (entries.len == 0) return;
     const document_entries = try latexDocumentEntries(ctx.allocator, entries);
     defer ctx.allocator.free(document_entries);
-    const tex = try latex_document.documentSource(ctx.allocator, preamble, document_entries);
-    defer ctx.allocator.free(tex);
-    var generated = try compileLatexDocument(ctx, entries[0].out, engine, tex);
+    var generated = try compileLatexDocument(ctx, entries[0].out, engine, preamble, document_entries);
     defer generated.deinit();
-    try publishLatexBatch(ctx, entries, generated.pdf_path, generated.metrics_path, generated.inputs);
+    try publishLatexBatch(ctx, entries, generated.pdf_path, generated.metrics_path, generated.inputs, engine);
 }
 
 fn latexDocumentEntries(allocator: Allocator, entries: []const BatchEntry) ![]latex_document.Entry {
@@ -149,6 +147,7 @@ fn publishLatexBatch(
     generated_pdf_path: []const u8,
     metrics_path: []const u8,
     inputs: []const latex_inputs.Input,
+    engine: LatexEngine,
 ) !void {
     if (entries.len == 0) return;
     const batch_path = try latexBatchPdfPath(ctx, entries, inputs);
@@ -183,6 +182,7 @@ fn publishLatexBatch(
             baseline_from_bottom,
             reference_height,
             inputs,
+            engine,
         );
     }
 }
@@ -218,8 +218,9 @@ fn writeLatexReference(
     baseline_from_bottom: f64,
     reference_height: f64,
     inputs: []const latex_inputs.Input,
+    engine: LatexEngine,
 ) !void {
-    const dependencies = try std.json.Stringify.valueAlloc(ctx.allocator, latex_inputs.Manifest{ .inputs = inputs }, .{});
+    const dependencies = try std.json.Stringify.valueAlloc(ctx.allocator, latex_inputs.Manifest{ .inputs = inputs, .recorder = if (engine == .typst) .typst else .tex }, .{});
     defer ctx.allocator.free(dependencies);
     const contents = try std.fmt.allocPrint(ctx.allocator, "{d}\t{d}\t{d}\t{d}\t{d}\t{s}\n{s}\n", .{
         page_index,
@@ -238,7 +239,8 @@ fn compileLatexDocument(
     ctx: Context,
     output_anchor: []const u8,
     engine: LatexEngine,
-    source: []const u8,
+    preamble: []const u8,
+    entries: []const latex_document.Entry,
 ) !GeneratedLatexDocument {
     const temporary = try tempCachePath(ctx, output_anchor, "latex-dir");
     defer ctx.allocator.free(temporary);
@@ -247,20 +249,41 @@ fn compileLatexDocument(
     errdefer std.Io.Dir.cwd().deleteTree(ctx.io, dir) catch {};
     try std.Io.Dir.cwd().createDirPath(ctx.io, dir);
 
-    const tex_path = try std.fs.path.join(ctx.allocator, &.{ dir, "main.tex" });
-    defer ctx.allocator.free(tex_path);
+    const source = if (engine == .typst)
+        try latex_document.typstDocumentSource(ctx.allocator, preamble, entries)
+    else
+        try latex_document.documentSource(ctx.allocator, preamble, entries);
+    defer ctx.allocator.free(source);
+    const source_path = try std.fs.path.join(ctx.allocator, &.{ dir, if (engine == .typst) "main.typ" else "main.tex" });
+    defer ctx.allocator.free(source_path);
     const pdf_path = try std.fs.path.join(ctx.allocator, &.{ dir, "main.pdf" });
     errdefer ctx.allocator.free(pdf_path);
     const metrics_path = try std.fs.path.join(ctx.allocator, &.{ dir, "main.ssm" });
     errdefer ctx.allocator.free(metrics_path);
 
-    try std.Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = tex_path, .data = source, .flags = .{ .truncate = true } });
+    try std.Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = source_path, .data = source, .flags = .{ .truncate = true } });
     const working_directory = try utils.fs.absolutePath(ctx.io, ctx.allocator, ctx.asset_base_dir);
     defer ctx.allocator.free(working_directory);
+    const started = std.Io.Timestamp.now(ctx.io, .real).nanoseconds;
+    const inputs = if (engine == .typst)
+        try runTypst(ctx, source_path, dir, working_directory)
+    else
+        try runTex(ctx, engine, source_path, dir, working_directory, output_anchor);
+    errdefer latex_inputs.free(ctx.allocator, inputs);
+    for (inputs) |input| {
+        const stat = try utils.fs.statFile(ctx.io, input.path);
+        if (stat.mtime.nanoseconds >= started or stat.ctime.nanoseconds >= started) {
+            if (ctx.file_inputs) |observed| observed.observations_complete = false;
+            return error.ResourceChangedDuringRead;
+        }
+    }
+    return .{ .allocator = ctx.allocator, .io = ctx.io, .dir = dir, .pdf_path = pdf_path, .metrics_path = metrics_path, .inputs = inputs };
+}
+
+fn runTex(ctx: Context, engine: LatexEngine, tex_path: []const u8, dir: []const u8, working_directory: []const u8, output_anchor: []const u8) ![]latex_inputs.Input {
     const output_option = try std.fmt.allocPrint(ctx.allocator, "-output-directory={s}", .{dir});
     defer ctx.allocator.free(output_option);
-    const started = std.Io.Timestamp.now(ctx.io, .real).nanoseconds;
-    runChecked(ctx, &.{ engine.executable(), "-interaction=nonstopmode", "-halt-on-error", "-recorder", output_option, tex_path }, .{ .path = working_directory }) catch |err| {
+    runChecked(ctx, &.{ engine.executable(), "-interaction=nonstopmode", "-halt-on-error", "-recorder", output_option, tex_path }, .{ .path = working_directory }, .ignore) catch |err| {
         if (err == error.Canceled or err == error.OutOfMemory) return err;
         // A failed run may not have opened the missing input yet. Retain the
         // partial recorder and a recovery observation until compilation succeeds.
@@ -276,16 +299,19 @@ fn compileLatexDocument(
         }
         return err;
     };
-    const inputs = try readRecordedLatexInputs(ctx, dir, working_directory);
-    errdefer latex_inputs.free(ctx.allocator, inputs);
-    for (inputs) |input| {
-        const stat = try utils.fs.statFile(ctx.io, input.path);
-        if (stat.mtime.nanoseconds >= started or stat.ctime.nanoseconds >= started) {
-            if (ctx.file_inputs) |observed| observed.observations_complete = false;
-            return error.ResourceChangedDuringRead;
-        }
-    }
-    return .{ .allocator = ctx.allocator, .io = ctx.io, .dir = dir, .pdf_path = pdf_path, .metrics_path = metrics_path, .inputs = inputs };
+    return readRecordedLatexInputs(ctx, dir, working_directory);
+}
+
+fn runTypst(ctx: Context, source_path: []const u8, dir: []const u8, working_directory: []const u8) ![]latex_inputs.Input {
+    // Stdin resolves imports against the deck even when the cache lives elsewhere.
+    const source = try std.Io.Dir.cwd().openFile(ctx.io, source_path, .{});
+    defer source.close(ctx.io);
+    const deps = try std.fs.path.join(ctx.allocator, &.{ dir, "deps.json" });
+    defer ctx.allocator.free(deps);
+    try runChecked(ctx, &.{ "typst", "compile", "--features", "bundle", "--format", "bundle", "--root", working_directory, "--deps", deps, "-", dir }, .{ .path = working_directory }, .{ .file = source });
+    const bytes = try utils.fs.readFileAllocLimited(ctx.io, ctx.allocator, deps, .limited(latex_inputs.read_limit));
+    defer ctx.allocator.free(bytes);
+    return latex_inputs.typstDependencies(latexInputContext(ctx), bytes, working_directory);
 }
 
 fn recordMissingLatexInputs(ctx: Context, directory: []const u8, working_directory: []const u8) !void {
@@ -392,9 +418,7 @@ pub fn renderLatexToPdf(
     defer ctx.allocator.free(reference_path);
     if (try cachedLatexReference(ctx, reference_path)) |asset| return asset;
     const document_entries = [_]latex_document.Entry{.{ .source = source, .kind = kind }};
-    const tex = try latex_document.documentSource(ctx.allocator, preamble, &document_entries);
-    defer ctx.allocator.free(tex);
-    var generated = try compileLatexDocument(ctx, reference_path, engine, tex);
+    var generated = try compileLatexDocument(ctx, reference_path, engine, preamble, &document_entries);
     defer generated.deinit();
     const output_pdf_path = try std.fmt.allocPrint(ctx.allocator, "{s}-{x}.pdf", .{ reference_path[0 .. reference_path.len - 4], latex_inputs.digest(generated.inputs) });
     defer ctx.allocator.free(output_pdf_path);
@@ -421,6 +445,7 @@ pub fn renderLatexToPdf(
         geometry.baseline_from_bottom,
         geometry.reference_height,
         generated.inputs,
+        engine,
     );
     return (try cachedLatexReference(ctx, reference_path)) orelse NativePdfError.InvalidPdfCache;
 }
@@ -578,9 +603,9 @@ pub fn cachedSvgAsset(ctx: Context, path: []const u8) !?Size {
     };
 }
 
-fn runChecked(ctx: Context, argv: []const []const u8, cwd: std.process.Child.Cwd) !void {
+fn runChecked(ctx: Context, argv: []const []const u8, cwd: std.process.Child.Cwd, stdin: std.process.SpawnOptions.StdIo) !void {
     const profile_command = utils.profile.start();
-    const result = external_process.run(ctx.allocator, ctx.io, argv, cwd) catch |err| {
+    const result = external_process.runWithInput(ctx.allocator, ctx.io, argv, cwd, null, stdin) catch |err| {
         if (err == error.Canceled or err == error.OutOfMemory) return err;
         if (argv.len > 0) utils.profile.recordCommand(argv[0], true, profile_command);
         const message = try commandSpawnFailureMessage(ctx.allocator, argv, err);

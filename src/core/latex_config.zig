@@ -4,15 +4,14 @@ const model = @import("model");
 pub const LatexEngine = enum {
     pdflatex,
     lualatex,
+    typst,
 
     pub fn executable(self: LatexEngine) []const u8 {
         return @tagName(self);
     }
 
     pub fn parse(value: []const u8) ?LatexEngine {
-        if (std.mem.eql(u8, value, "pdflatex")) return .pdflatex;
-        if (std.mem.eql(u8, value, "lualatex")) return .lualatex;
-        return null;
+        return std.meta.stringToEnum(LatexEngine, value);
     }
 };
 

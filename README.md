@@ -245,7 +245,23 @@ ss has the following dependencies:
 | tree-sitter | Syntax Highlight. |
 | `git` | Fetch pinned tree-sitter runtime and parser sources during the first build. |
 | libqpdf 11.2.0 or newer and earlier than 13.0.0, including headers | In-process PDF assembly and embedded PDF placement. |
-| `pdflatex` or `lualatex` | Raw LaTeX math rendering, according to the document or page setting. |
+| `pdflatex` or `lualatex` | LaTeX math and raw fragments. The default engine is `pdflatex`. |
+| `typst` (tested with 0.15.1) | Experimental Typst math and raw fragments using bundle export. |
+
+Set `engine = LatexEngine.typst` in a `LatexConfig` and pass the config to
+`text!`, `math!`, or `latex!`. Write Markdown math and `math!` formulas in Typst
+math syntax. Use `latex!` for a single-page Typst markup fragment. The preamble
+accepts Typst markup, including imports relative to the deck.
+
+```ss
+import std:themes/default as *
+const cfg: LatexConfig = LatexConfig { engine = LatexEngine.typst }
+page formulas
+text!("Inline $x_1$.", none, cfg)
+math!("frac(a+b, sqrt(c))", none, cfg)
+latex!("#rect(width: 12pt, height: 8pt)", none, cfg)
+end
+```
 
 Run `ss doctor` to check project discovery, render tools, and tree-sitter syntax
 highlighting health in the current environment.
