@@ -306,7 +306,7 @@ fn checkConstraint(
             try addUserReport(state, origin, "InvalidConstraint", "{s}", .{message});
             return error.InvalidType;
         },
-        .mismatched_elements, .none => try ensureType(state, allocator, source, if (target.ty.kind == .anchor) Type.anchor else Type.number, origin),
+        .mismatched_elements, .mismatched_enums, .none => try ensureType(state, allocator, source, if (target.ty.kind == .anchor) Type.anchor else Type.number, origin),
     }
 }
 

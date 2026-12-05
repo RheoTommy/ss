@@ -57,6 +57,7 @@ pub const Implementation = enum {
     number_eq,
     enum_eq,
     number_ne,
+    enum_ne,
     number_lt,
     number_le,
     number_gt,
@@ -179,6 +180,7 @@ const overloads = [_]Overload{
     arith(.eq, .dimension, .dimension, Type.constraints, .extent_relation),
     arith(.eq, .dimension, .number, Type.constraints, .extent_relation),
     compare(.ne, .number_ne),
+    arith(.ne, .enum_type, .enum_type, Type.boolean, .enum_ne),
     compare(.lt, .number_lt),
     compare(.le, .number_le),
     compare(.gt, .number_gt),
@@ -257,6 +259,8 @@ pub const Resolution = union(enum) {
     rejected: []const u8,
     /// Selection operands whose element types differ or are not pages or placements.
     mismatched_elements,
+    /// Enum operands of two different nominal enum types.
+    mismatched_enums,
     none,
 };
 
@@ -268,7 +272,7 @@ pub fn resolve(operator: Operator, operands: []const Type) Resolution {
     for (overloads) |overload| {
         if (overload.operator != operator or !matchesAll(overload.operands, operands)) continue;
         if (overload.operands[0] == .selection and selectionElement(operands[0], operands[1]) == null) return .mismatched_elements;
-        if (overload.operands[0] == .enum_type and !Type.eql(operands[0], operands[1])) return .none;
+        if (overload.operands[0] == .enum_type and !Type.eql(operands[0], operands[1])) return .mismatched_enums;
         return .{ .overload = overload };
     }
     return .none;

@@ -43,6 +43,13 @@ test "operator overloads: geometry, relations and selections resolve by operand 
         try testing.expect(operators.resolve(operator, &.{ pages, text }) == .mismatched_elements);
     }
     try testing.expectEqual(operators.Implementation.selection_difference, implementation(.sub, &.{ pages, pages }).?);
+
+    const left_enum = Type.enumType("Left").inModule(1);
+    const right_enum = Type.enumType("Right").inModule(1);
+    try testing.expectEqual(operators.Implementation.enum_eq, implementation(.eq, &.{ left_enum, left_enum }).?);
+    try testing.expectEqual(operators.Implementation.enum_ne, implementation(.ne, &.{ left_enum, left_enum }).?);
+    try testing.expect(operators.resolve(.eq, &.{ left_enum, right_enum }) == .mismatched_enums);
+    try testing.expect(operators.resolve(.ne, &.{ left_enum, right_enum }) == .mismatched_enums);
 }
 
 test "operator overloads: uniform results and operand expectations come from the table" {

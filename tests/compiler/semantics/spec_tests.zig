@@ -8246,6 +8246,12 @@ test "compiler semantics: equality compares cases of the same nominal enum" {
         \\  if Mode.first == Mode.second
         \\    report_error("different cases")
         \\  end
+        \\  if Mode.first != Mode.first
+        \\    report_error("same case ne")
+        \\  end
+        \\  if !(Mode.first != Mode.second)
+        \\    report_error("different cases ne")
+        \\  end
         \\end
     );
     try expectDiagnostic(
@@ -8254,5 +8260,12 @@ test "compiler semantics: equality compares cases of the same nominal enum" {
         \\page comparisons
         \\  let result = Left.same == Right.same
         \\end
-    , "case.ss:bytes:", "TypeMismatch");
+    , "case.ss:bytes:", "expected Left, got Right");
+    try expectDiagnostic(
+        \\enum Left { same }
+        \\enum Right { same }
+        \\page comparisons
+        \\  let result = Left.same != Right.same
+        \\end
+    , "case.ss:bytes:", "expected Left, got Right");
 }

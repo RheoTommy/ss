@@ -1246,6 +1246,10 @@ fn inferOperatorCallInfo(
             try addUserReport(state, origin, "InvalidSelectionAlgebra", "cannot combine {s} and {s}; selection element types must match", .{ left_label, right_label });
             return error.InvalidType;
         },
+        .mismatched_enums => {
+            try ensureType(state, allocator, infos[1], types[0], origin);
+            return error.InvalidType;
+        },
         .none => {
             // Explain the operands against the operator's primary overload.
             const primary = operators.primary(operator);

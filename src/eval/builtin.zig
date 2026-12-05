@@ -361,10 +361,11 @@ pub fn evalOperator(ctx: anytype, call: ast.CallExpr, implementation: operators.
         .number_mul => .{ .number = try ctx.finite(call, left.number * right.number) },
         .number_div => .{ .number = try ctx.finite(call, left.number / try nonzeroDivisor(ctx, call, right.number)) },
         .number_eq => .{ .boolean = left.number == right.number },
-        .enum_eq => .{
-            .boolean = left.enum_case.module_id == right.enum_case.module_id and
+        .enum_eq, .enum_ne => blk: {
+            const equal = left.enum_case.module_id == right.enum_case.module_id and
                 std.mem.eql(u8, left.enum_case.enum_name, right.enum_case.enum_name) and
-                std.mem.eql(u8, left.enum_case.case_name, right.enum_case.case_name),
+                std.mem.eql(u8, left.enum_case.case_name, right.enum_case.case_name);
+            break :blk .{ .boolean = if (implementation == .enum_eq) equal else !equal };
         },
         .number_ne => .{ .boolean = left.number != right.number },
         .number_lt => .{ .boolean = left.number < right.number },
