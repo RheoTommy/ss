@@ -55,6 +55,7 @@ pub const Implementation = enum {
     number_div,
     number_neg,
     number_eq,
+    enum_eq,
     number_ne,
     number_lt,
     number_le,
@@ -92,6 +93,8 @@ pub const Operand = enum {
     /// A Selection of pages or placements; both operands of a selection
     /// overload must select the same element type.
     selection,
+    /// An enum type; both operands must share the same nominal enum type.
+    enum_type,
 
     fn matches(self: Operand, ty: Type) bool {
         return switch (self) {
@@ -101,6 +104,7 @@ pub const Operand = enum {
             .anchor => ty.kind == .anchor,
             .dimension => ty.kind == .dimension,
             .selection => ty.kind == .selection,
+            .enum_type => ty.kind == .enum_type,
         };
     }
 
@@ -113,6 +117,7 @@ pub const Operand = enum {
             .anchor => Type.anchor,
             .dimension => Type.dimension,
             .selection => Type.selection(.any),
+            .enum_type => Type.any,
         };
     }
 };
@@ -169,6 +174,7 @@ const overloads = [_]Overload{
     .{ .operator = .neg, .operands = &.{.number}, .result = .{ .type = Type.number }, .implementation = .number_neg },
     arith(.concat, .string, .string, Type.string, .string_concat),
     compare(.eq, .number_eq),
+    arith(.eq, .enum_type, .enum_type, Type.boolean, .enum_eq),
     arith(.eq, .anchor, .anchor, Type.constraints, .position_relation),
     arith(.eq, .dimension, .dimension, Type.constraints, .extent_relation),
     arith(.eq, .dimension, .number, Type.constraints, .extent_relation),
@@ -262,6 +268,7 @@ pub fn resolve(operator: Operator, operands: []const Type) Resolution {
     for (overloads) |overload| {
         if (overload.operator != operator or !matchesAll(overload.operands, operands)) continue;
         if (overload.operands[0] == .selection and selectionElement(operands[0], operands[1]) == null) return .mismatched_elements;
+        if (overload.operands[0] == .enum_type and !Type.eql(operands[0], operands[1])) return .none;
         return .{ .overload = overload };
     }
     return .none;

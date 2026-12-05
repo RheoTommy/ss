@@ -8235,3 +8235,24 @@ test "compiler semantics: combined call facts keep effects of ignored defaults" 
         \\end
     , "42");
 }
+
+test "compiler semantics: equality compares cases of the same nominal enum" {
+    try buildSource(
+        \\enum Mode { first second }
+        \\page comparisons
+        \\  if !(Mode.first == Mode.first)
+        \\    report_error("same case")
+        \\  end
+        \\  if Mode.first == Mode.second
+        \\    report_error("different cases")
+        \\  end
+        \\end
+    );
+    try expectDiagnostic(
+        \\enum Left { same }
+        \\enum Right { same }
+        \\page comparisons
+        \\  let result = Left.same == Right.same
+        \\end
+    , "case.ss:bytes:", "TypeMismatch");
+}
