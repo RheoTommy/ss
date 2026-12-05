@@ -266,7 +266,7 @@ fn compileLatexDocument(
     defer ctx.allocator.free(working_directory);
     const started = std.Io.Timestamp.now(ctx.io, .real).nanoseconds;
     const inputs = if (engine == .typst)
-        try runTypst(ctx, source_path, dir, working_directory)
+        try runTypst(ctx, engine, source_path, dir, working_directory, output_anchor)
     else
         try runTex(ctx, engine, source_path, dir, working_directory, output_anchor);
     errdefer latex_inputs.free(ctx.allocator, inputs);
@@ -302,13 +302,21 @@ fn runTex(ctx: Context, engine: LatexEngine, tex_path: []const u8, dir: []const 
     return readRecordedLatexInputs(ctx, dir, working_directory);
 }
 
-fn runTypst(ctx: Context, source_path: []const u8, dir: []const u8, working_directory: []const u8) ![]latex_inputs.Input {
+fn runTypst(ctx: Context, engine: LatexEngine, source_path: []const u8, dir: []const u8, working_directory: []const u8, output_anchor: []const u8) ![]latex_inputs.Input {
     // Stdin resolves imports against the deck even when the cache lives elsewhere.
     const source = try std.Io.Dir.cwd().openFile(ctx.io, source_path, .{});
     defer source.close(ctx.io);
     const deps = try std.fs.path.join(ctx.allocator, &.{ dir, "deps.json" });
     defer ctx.allocator.free(deps);
-    try runChecked(ctx, &.{ "typst", "compile", "--features", "bundle", "--format", "bundle", "--root", working_directory, "--deps", deps, "-", dir }, .{ .path = working_directory }, .{ .file = source });
+    runChecked(ctx, &.{ engine.executable(), "compile", "--features", "bundle", "--format", "bundle", "--root", working_directory, "--deps", deps, "-", dir }, .{ .path = working_directory }, .{ .file = source }) catch |err| {
+        if (err == error.Canceled or err == error.OutOfMemory) return err;
+        // Retain prior inputs and directory observation so watch mode recovers when a missing import is added.
+        if (ctx.file_inputs) |observed| {
+            try recordPreviousLatexInputs(ctx, output_anchor);
+            try observed.record(".", ctx.asset_base_dir, .directory);
+        }
+        return err;
+    };
     const bytes = try utils.fs.readFileAllocLimited(ctx.io, ctx.allocator, deps, .limited(latex_inputs.read_limit));
     defer ctx.allocator.free(bytes);
     return latex_inputs.typstDependencies(latexInputContext(ctx), bytes, working_directory);

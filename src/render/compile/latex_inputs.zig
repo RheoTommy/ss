@@ -156,8 +156,8 @@ pub fn recordMissingInputs(observed: *utils.FileInputs, contents: []const u8, wo
 }
 
 pub fn typstDependencies(ctx: Context, contents: []const u8, directory: []const u8) ![]Input {
-    const Deps = struct { inputs: []const []const u8, outputs: []const []const u8 };
-    const deps = try std.json.parseFromSlice(Deps, ctx.allocator, contents, .{});
+    const Deps = struct { inputs: []const []const u8 };
+    const deps = try std.json.parseFromSlice(Deps, ctx.allocator, contents, .{ .ignore_unknown_fields = true });
     defer deps.deinit();
     var files = utils.FileInputs.init(ctx.allocator);
     defer files.deinit();
